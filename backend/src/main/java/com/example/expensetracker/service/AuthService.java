@@ -18,8 +18,8 @@ import java.util.List;
 @Service
 public class AuthService {
 
-    private static final List<String> DEFAULT_CATEGORIES = List.of(
-            "Food", "Transport", "Housing", "Utilities", "Entertainment", "Health", "Shopping", "Other", "Income");
+    static final List<String> DEFAULT_CATEGORIES = List.of(
+            "Food", "Transport", "Housing", "Utilities", "Entertainment", "Health", "Shopping", "Other", "Income", "Salary");
 
     private final UserRepository users;
     private final CategoryRepository categories;

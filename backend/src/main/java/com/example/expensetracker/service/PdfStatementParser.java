@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
  */
 final class PdfStatementParser {
 
-    static final List<String> HEADER = List.of("Date", "Description", "Withdrawal Amt.", "Deposit Amt.");
+    static final List<String> HEADER = List.of("Date", "Description", "Withdrawal Amt.", "Deposit Amt.", "Closing Balance");
 
     private static final Pattern START = Pattern.compile(
             "^(\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{2,4}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[ -][A-Za-z]{3}[ -]\\d{2,4})\\s+(.+)$");
@@ -71,6 +71,7 @@ final class PdfStatementParser {
                 }
 
                 BigDecimal amount;
+                String balanceText = "";
                 boolean credit;
                 if (numbers.size() >= 2) {
                     amount = numbers.get(numbers.size() - 2);
@@ -79,6 +80,7 @@ final class PdfStatementParser {
                             ? balance.compareTo(previousBalance) > 0
                             : CREDIT_WORDS.matcher(description).find();
                     previousBalance = balance;
+                    balanceText = balance.toPlainString();
                 } else {
                     amount = numbers.get(0);
                     credit = markedCredit.get(0);
@@ -86,7 +88,7 @@ final class PdfStatementParser {
 
                 String amountText = amount.toPlainString();
                 current = new ArrayList<>(List.of(date, description,
-                        credit ? "" : amountText, credit ? amountText : ""));
+                        credit ? "" : amountText, credit ? amountText : "", balanceText));
                 rows.add(current);
                 continuationLines = 0;
             } else if (current != null && continuationLines < 2 && !isBoilerplate(lower)

@@ -29,6 +29,10 @@ public class Expense {
             columnDefinition = "varchar(10) default 'EXPENSE' not null")
     private EntryType entryType = EntryType.EXPENSE;
 
+    /** Account balance after this transaction, when the imported statement has a closing-balance column. */
+    @Column(precision = 14, scale = 2)
+    private BigDecimal balance;
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "category_id")
     private Category category;
@@ -58,6 +62,8 @@ public class Expense {
     public void setExpenseDate(LocalDate expenseDate) { this.expenseDate = expenseDate; }
     public EntryType getEntryType() { return entryType == null ? EntryType.EXPENSE : entryType; }
     public void setEntryType(EntryType entryType) { this.entryType = entryType == null ? EntryType.EXPENSE : entryType; }
+    public BigDecimal getBalance() { return balance; }
+    public void setBalance(BigDecimal balance) { this.balance = balance; }
     public Category getCategory() { return category; }
     public void setCategory(Category category) { this.category = category; }
     public User getUser() { return user; }

@@ -36,6 +36,11 @@ export default function Dashboard() {
   const [summary, setSummary] = useState(null);
   const [yearly, setYearly] = useState(null);
   const [error, setError] = useState('');
+  const [account, setAccount] = useState(null);
+
+  useEffect(() => {
+    api('/summary/balance').then(setAccount).catch(() => setAccount(null));
+  }, []);
 
   const year = month.slice(0, 4);
 
@@ -115,6 +120,16 @@ export default function Dashboard() {
           <p className="muted small">Net {when} (incoming − outgoing)</p>
           <p className={net >= 0 ? 'big in' : 'big up'}>{net >= 0 ? '' : '−'}{money(Math.abs(net))}</p>
         </div>
+        {account && account.balance != null && (
+          <div className="card">
+            <p className="muted small">Account balance</p>
+            <p className="big">{money(account.balance)}</p>
+            <p className="muted small">as of {account.asOf}</p>
+            {account.estimated && (
+              <p className="muted small">statement balance + entries added after it</p>
+            )}
+          </div>
+        )}
         <div className="card">
           <p className="muted small">Daily average outgoing</p>
           <p className="big">{money(dailyAverage)}</p>

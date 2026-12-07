@@ -4,6 +4,7 @@ import com.example.expensetracker.model.EntryType;
 import com.example.expensetracker.model.Expense;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -19,6 +20,10 @@ public interface ExpenseRepository extends JpaRepository<Expense, Long> {
 
     boolean existsByCategoryId(Long categoryId);
 
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from Expense e where e.user.id = :userId")
+    int deleteAllByUser(@Param("userId") Long userId);
+
     /** Total of one kind of entry (outgoing or incoming) between two dates, inclusive. */
     @Query("""
             select coalesce(sum(e.amount), 0) from Expense e
@@ -30,6 +35,9 @@ public interface ExpenseRepository extends JpaRepository<Expense, Long> {
                           @Param("entryType") EntryType entryType,
                           @Param("startDate") LocalDate startDate,
                           @Param("endDate") LocalDate endDate);
+
+    /** The most recent transaction that carries a balance (date first, then the order it was imported). */
+    Optional<Expense> findFirstByUserIdAndBalanceIsNotNullOrderByExpenseDateDescIdDesc(Long userId);
 
     @EntityGraph(attributePaths = "category")
     List<Expense> findByUserIdAndExpenseDateBetween(Long userId, LocalDate start, LocalDate end);

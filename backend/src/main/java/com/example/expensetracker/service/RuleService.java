@@ -65,10 +65,12 @@ public class RuleService {
 
         int changed = 0;
         for (Expense e : expenses.search(user.getId(), null, null, null)) {
-            if (e.getEntryType() != EntryType.EXPENSE) continue;
-            if (!"other".equalsIgnoreCase(e.getCategory().getName())) continue;
-            String guess = Categorizer.guess(e.getDescription(), userRules);
-            if (guess == null || guess.equalsIgnoreCase("other")) continue;
+            boolean incoming = e.getEntryType() == EntryType.INCOME;
+            String current = e.getCategory().getName();
+            if (!current.equalsIgnoreCase(incoming ? "income" : "other")) continue;
+            String guess = incoming ? Categorizer.guessIncome(e.getDescription(), userRules)
+                                    : Categorizer.guess(e.getDescription(), userRules);
+            if (guess == null || guess.equalsIgnoreCase("other") || guess.equalsIgnoreCase("income")) continue;
             Category target = byName.get(guess.toLowerCase());
             if (target == null) {
                 target = categories.save(new Category(user, guess));

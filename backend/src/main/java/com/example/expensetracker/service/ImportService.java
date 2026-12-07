@@ -71,6 +71,7 @@ public class ImportService {
             "amount", List.of("amount", "debit", "cost", "value", "price",
                     "withdrawal amt.", "withdrawal amt", "withdrawal", "debit amt", "debit amount", "dr"),
             "deposit", List.of("deposit amt.", "deposit amt", "deposit", "credit", "credit amt", "credit amount", "cr"),
+            "balance", List.of("closing balance", "closing bal.", "closing bal", "balance", "running balance"),
             "category", List.of("category", "type"),
             "description", List.of("description", "note", "notes", "details", "narration", "memo", "payee",
                     "particulars", "remarks", "transaction details"));
@@ -86,7 +87,8 @@ public class ImportService {
         this.ruleRepo = ruleRepo;
     }
 
-    private record Parsed(LocalDate date, BigDecimal amount, String category, String description, EntryType type) {}
+    private record Parsed(LocalDate date, BigDecimal amount, String category, String description, EntryType type,
+                          BigDecimal balance) {}
 
     /** Reads a CSV, Excel (.xls/.xlsx) or PDF statement. The type is detected from the file contents. */
     @Transactional
@@ -136,17 +138,18 @@ public class ImportService {
         List<CategoryRule> userRules = ruleRepo.findByUserIdOrderByKeywordAsc(user.getId());
 
         // Existing expenses in the same date range, so re-importing the same file doesn't duplicate.
-        Set<String> existing = new HashSet<>();
+        Map<String, Expense> existing = new HashMap<>();
         if (!valid.isEmpty()) {
             LocalDate min = valid.stream().map(Parsed::date).min(LocalDate::compareTo).orElseThrow();
             LocalDate max = valid.stream().map(Parsed::date).max(LocalDate::compareTo).orElseThrow();
             for (Expense e : expenses.findByUserIdAndExpenseDateBetween(user.getId(), min, max)) {
-                existing.add(key(e.getEntryType(), e.getExpenseDate(), e.getAmount(),
-                        e.getCategory().getName(), e.getDescription()));
+                existing.putIfAbsent(key(e.getEntryType(), e.getExpenseDate(), e.getAmount(),
+                        e.getCategory().getName(), e.getDescription()), e);
             }
         }
 
         List<Expense> toSave = new ArrayList<>();
+        List<Expense> backfilled = new ArrayList<>();
         List<String> created = new ArrayList<>();
         int duplicates = 0;
         int outgoingSaved = 0;
@@ -154,14 +157,20 @@ public class ImportService {
         for (Parsed p : valid) {
             String fallback = p.type() == EntryType.INCOME ? DEFAULT_INCOME_CATEGORY : DEFAULT_CATEGORY;
             String guessed = null;
-            if (p.category().isEmpty() && p.type() == EntryType.EXPENSE) {
-                guessed = Categorizer.guess(p.description(), userRules);
+            if (p.category().isEmpty()) {
+                guessed = p.type() == EntryType.EXPENSE
+                        ? Categorizer.guess(p.description(), userRules)
+                        : Categorizer.guessIncome(p.description(), userRules);
             }
             String categoryName = !p.category().isEmpty() ? p.category() : guessed != null ? guessed : fallback;
             // Same row imported earlier (maybe before guessing existed, so filed under the fallback)?
-            if (existing.contains(key(p.type(), p.date(), p.amount(), categoryName, p.description()))
-                    || existing.contains(key(p.type(), p.date(), p.amount(), fallback, p.description()))) {
+            Expense same = existing.get(key(p.type(), p.date(), p.amount(), categoryName, p.description()));
+            if (same != null) {
                 duplicates++;
+                if (same.getBalance() == null && p.balance() != null) { // fill in the balance on older rows
+                    same.setBalance(p.balance());
+                    backfilled.add(same);
+                }
                 continue;
             }
             Category category = categoryByName.get(categoryName.toLowerCase());
@@ -170,12 +179,15 @@ public class ImportService {
                 categoryByName.put(categoryName.toLowerCase(), category);
                 created.add(categoryName);
             }
-            toSave.add(new Expense(user, category, p.amount(), p.description().isEmpty() ? null : p.description(),
-                    p.date(), p.type()));
+            Expense created1 = new Expense(user, category, p.amount(),
+                    p.description().isEmpty() ? null : p.description(), p.date(), p.type());
+            created1.setBalance(p.balance());
+            toSave.add(created1);
             if (p.type() == EntryType.INCOME) incomingSaved++;
             else outgoingSaved++;
         }
         expenses.saveAll(toSave);
+        expenses.saveAll(backfilled);
 
         return new ImportResult(outgoingSaved, incomingSaved, duplicates, outcome.failed(),
                 outcome.errors(), created);
@@ -207,6 +219,7 @@ public class ImportService {
         int dateCol = findColumn(header, "date");
         int amountCol = findColumn(header, "amount");
         int depositCol = findColumn(header, "deposit");
+        int balanceCol = findColumn(header, "balance");
         int categoryCol = findColumn(header, "category");
         int descriptionCol = findColumn(header, "description");
 
@@ -226,8 +239,8 @@ public class ImportService {
             boolean incoming = (amountText.isEmpty() || isZeroAmount(amountText)) && !depositText.isEmpty();
             try {
                 valid.add(incoming
-                        ? parseRow(row, dateCol, depositCol, categoryCol, descriptionCol, EntryType.INCOME)
-                        : parseRow(row, dateCol, amountCol, categoryCol, descriptionCol, EntryType.EXPENSE));
+                        ? parseRow(row, dateCol, depositCol, categoryCol, descriptionCol, balanceCol, EntryType.INCOME)
+                        : parseRow(row, dateCol, amountCol, categoryCol, descriptionCol, balanceCol, EntryType.EXPENSE));
             } catch (IllegalArgumentException e) {
                 failed++;
                 if (errors.size() < MAX_ERRORS) errors.add("Row " + (i + 1) + ": " + e.getMessage());
@@ -237,14 +250,14 @@ public class ImportService {
     }
 
     private static Parsed parseRow(List<String> row, int dateCol, int amountCol, int categoryCol, int descriptionCol,
-                                   EntryType type) {
+                                   int balanceCol, EntryType type) {
         LocalDate date = parseDate(cell(row, dateCol));
         BigDecimal amount = parseAmount(cell(row, amountCol));
         String category = cell(row, categoryCol);
         if (category.length() > 50) throw new IllegalArgumentException("category name is longer than 50 characters");
         String description = cell(row, descriptionCol);
         if (description.length() > 255) description = description.substring(0, 255);
-        return new Parsed(date, amount, category, description, type);
+        return new Parsed(date, amount, category, description, type, parseBalance(cell(row, balanceCol)));
     }
 
     private static LocalDate parseDate(String value) {
@@ -276,6 +289,18 @@ public class ImportService {
             throw new IllegalArgumentException("amount is too large");
         }
         return amount;
+    }
+
+    /** A closing balance may be zero or negative; anything unreadable is simply ignored (null). */
+    private static BigDecimal parseBalance(String value) {
+        if (value.isEmpty()) return null;
+        String cleaned = value.replaceAll("[^0-9.,-]", "").replace(",", "");
+        if (cleaned.isEmpty()) return null;
+        try {
+            return new BigDecimal(cleaned).setScale(2, RoundingMode.HALF_UP);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private static boolean isZeroAmount(String value) {
@@ -339,7 +364,6 @@ public class ImportService {
 
     private static String key(EntryType type, LocalDate date, BigDecimal amount, String category, String description) {
         return type + "|" + date + "|" + amount.setScale(2, RoundingMode.HALF_UP).toPlainString() + "|"
-                + category.trim().toLowerCase() + "|"
                 + (description == null ? "" : description.trim().toLowerCase());
     }
 

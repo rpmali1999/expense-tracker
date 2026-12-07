@@ -1,7 +1,9 @@
 package com.example.expensetracker.service;
 
+import com.example.expensetracker.dto.Dtos.AccountBalance;
 import com.example.expensetracker.dto.Dtos.BudgetStatus;
 import com.example.expensetracker.dto.Dtos.CategoryTotal;
+import com.example.expensetracker.dto.Dtos.CycleSummary;
 import com.example.expensetracker.dto.Dtos.DayTotal;
 import com.example.expensetracker.dto.Dtos.MonthTotal;
 import com.example.expensetracker.dto.Dtos.MonthlySummary;
@@ -15,7 +17,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.Month;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.TreeSet;
 import java.time.YearMonth;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -80,6 +86,126 @@ public class ReportService {
 
         return new MonthlySummary(month.toString(), outgoing, incoming, previousOutgoing, previousIncoming,
                 list.size(), byCategory, daily, statuses(userId, spentByCategory));
+    }
+
+
+    /**
+     * Pay-cycle report. A cycle starts on a day with incoming money in the "Salary" category and ends the day
+     * before the next salary. Salary credits less than 10 days after the previous cycle start are treated as part
+     * of that same cycle. If cycleStart is null the latest cycle is used.
+     */
+    @Transactional(readOnly = true)
+    public CycleSummary cycle(Long userId, LocalDate cycleStart) {
+        LocalDate today = LocalDate.now();
+        List<Expense> all = expenseRepo.findByUserIdAndExpenseDateBetween(
+                userId, LocalDate.of(2000, 1, 1), today.plusYears(1));
+
+        // Salary = incoming entries in the "Salary" category. If there are none, use the biggest incoming
+        // entry of each calendar month, so the report works without any setup.
+        java.util.Set<Long> salaryIds = new java.util.HashSet<>();
+        for (Expense e : all) {
+            if (e.getEntryType() == EntryType.INCOME && "salary".equalsIgnoreCase(e.getCategory().getName())) {
+                salaryIds.add(e.getId());
+            }
+        }
+        if (salaryIds.isEmpty()) {
+            Map<YearMonth, Expense> biggest = new HashMap<>();
+            for (Expense e : all) {
+                if (e.getEntryType() != EntryType.INCOME) continue;
+                biggest.merge(YearMonth.from(e.getExpenseDate()), e,
+                        (a, b) -> b.getAmount().compareTo(a.getAmount()) > 0 ? b : a);
+            }
+            biggest.values().forEach(e -> salaryIds.add(e.getId()));
+        }
+        TreeSet<LocalDate> salaryDates = new TreeSet<>();
+        for (Expense e : all) {
+            if (salaryIds.contains(e.getId())) salaryDates.add(e.getExpenseDate());
+        }
+        List<LocalDate> starts = new ArrayList<>();
+        for (LocalDate d : salaryDates) {
+            if (starts.isEmpty() || ChronoUnit.DAYS.between(starts.get(starts.size() - 1), d) >= 10) starts.add(d);
+        }
+        List<String> startLabels = starts.stream().map(LocalDate::toString).toList();
+        if (starts.isEmpty()) {
+            return new CycleSummary(startLabels, null, null, false, BigDecimal.ZERO, BigDecimal.ZERO,
+                    BigDecimal.ZERO, BigDecimal.ZERO, 0, 0, List.of(), List.of());
+        }
+
+        int idx = starts.size() - 1;
+        if (cycleStart != null) {
+            for (int i = 0; i < starts.size(); i++) if (!starts.get(i).isAfter(cycleStart)) idx = i;
+            if (cycleStart.isBefore(starts.get(0))) idx = 0;
+        }
+        LocalDate start = starts.get(idx);
+        boolean open = idx == starts.size() - 1;
+        LocalDate end = open ? today : starts.get(idx + 1).minusDays(1);
+        if (end.isBefore(start)) end = start;
+
+        BigDecimal salary = BigDecimal.ZERO;
+        BigDecimal otherIncoming = BigDecimal.ZERO;
+        BigDecimal spent = BigDecimal.ZERO;
+        int count = 0;
+        Map<Long, BigDecimal> byCat = new HashMap<>();
+        Map<Long, String> names = new HashMap<>();
+        int length = (int) ChronoUnit.DAYS.between(start, end) + 1;
+        BigDecimal[] perDay = new BigDecimal[length];
+        Arrays.fill(perDay, BigDecimal.ZERO);
+
+        for (Expense e : all) {
+            LocalDate d = e.getExpenseDate();
+            if (d.isBefore(start) || d.isAfter(end)) continue;
+            count++;
+            if (e.getEntryType() == EntryType.INCOME) {
+                if (salaryIds.contains(e.getId())) salary = salary.add(e.getAmount());
+                else otherIncoming = otherIncoming.add(e.getAmount());
+                continue;
+            }
+            spent = spent.add(e.getAmount());
+            Long cid = e.getCategory().getId();
+            byCat.merge(cid, e.getAmount(), BigDecimal::add);
+            names.putIfAbsent(cid, e.getCategory().getName());
+            int i = (int) ChronoUnit.DAYS.between(start, d);
+            perDay[i] = perDay[i].add(e.getAmount());
+        }
+
+        List<CategoryTotal> byCategory = byCat.entrySet().stream()
+                .map(en -> new CategoryTotal(en.getKey(), names.get(en.getKey()), en.getValue()))
+                .sorted(Comparator.comparing(CategoryTotal::total).reversed())
+                .toList();
+        List<DayTotal> daily = IntStream.range(0, length)
+                .mapToObj(i -> new DayTotal(start.plusDays(i).toString(), perDay[i]))
+                .toList();
+
+        BigDecimal remaining = salary.add(otherIncoming).subtract(spent);
+        return new CycleSummary(startLabels, start.toString(), end.toString(), open, salary, otherIncoming,
+                spent, remaining, length, count, byCategory, daily);
+    }
+
+    /**
+     * Latest balance from an imported statement, plus everything entered after that statement row
+     * (incoming adds, outgoing subtracts), so the figure is as of the newest entry.
+     */
+    @Transactional(readOnly = true)
+    public AccountBalance balance(Long userId) {
+        Expense last = expenseRepo.findFirstByUserIdAndBalanceIsNotNullOrderByExpenseDateDescIdDesc(userId)
+                .orElse(null);
+        if (last == null) return new AccountBalance(null, null, null, null, false);
+
+        BigDecimal balance = last.getBalance();
+        LocalDate asOf = last.getExpenseDate();
+        boolean estimated = false;
+        for (Expense e : expenseRepo.findByUserIdAndExpenseDateBetween(
+                userId, last.getExpenseDate(), LocalDate.now().plusYears(1))) {
+            boolean after = e.getExpenseDate().isAfter(last.getExpenseDate())
+                    || (e.getExpenseDate().isEqual(last.getExpenseDate()) && e.getId() > last.getId());
+            if (!after || e.getBalance() != null) continue;
+            balance = e.getEntryType() == EntryType.INCOME
+                    ? balance.add(e.getAmount()) : balance.subtract(e.getAmount());
+            if (e.getExpenseDate().isAfter(asOf)) asOf = e.getExpenseDate();
+            estimated = true;
+        }
+        return new AccountBalance(balance, asOf.toString(), last.getExpenseDate().toString(),
+                last.getBalance(), estimated);
     }
 
     /** Budget progress for one month, without the rest of the summary. */

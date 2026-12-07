@@ -2,25 +2,29 @@ import { useEffect, useState } from 'react';
 import { getToken, setToken } from './api.js';
 import Login from './Login.jsx';
 import Dashboard from './Dashboard.jsx';
+import PayCycle from './PayCycle.jsx';
 import Expenses from './Expenses.jsx';
 import Budgets from './Budgets.jsx';
 import Categories from './Categories.jsx';
 import Rules from './Rules.jsx';
 import Import from './Import.jsx';
+import Settings from './Settings.jsx';
 
 const TABS = {
+  'Pay cycle': PayCycle,
   Dashboard,
   Expenses,
   Budgets,
   Categories,
   Rules,
   Import,
+  Settings,
 };
 
 export default function App() {
   const [token, setTokenState] = useState(getToken());
   const [username, setUsername] = useState(localStorage.getItem('et_user') || '');
-  const [tab, setTab] = useState('Dashboard');
+  const [tab, setTab] = useState('Pay cycle');
 
   useEffect(() => {
     const onLogout = () => setTokenState(null);

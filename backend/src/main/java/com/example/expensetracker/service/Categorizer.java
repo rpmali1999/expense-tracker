@@ -38,7 +38,31 @@ public final class Categorizer {
         BUILT_IN.put("Housing", List.of("house rent", "flat rent", "maintenance", "housing society", "property tax"));
     }
 
+    private static final Map<String, List<String>> INCOME = new LinkedHashMap<>();
+
+    static {
+        INCOME.put("Salary", List.of("salary", "payroll", "sal credit"));
+        INCOME.put("Interest", List.of("int.pd", "interest", "int pd"));
+    }
+
     private Categorizer() {}
+
+    /** Same idea as guess(), for incoming money. Returns null when nothing matches. */
+    public static String guessIncome(String description, List<CategoryRule> userRules) {
+        if (description == null || description.isBlank()) return null;
+        String text = description.toLowerCase(Locale.ROOT);
+        List<CategoryRule> rules = new ArrayList<>(userRules);
+        rules.sort((a, b) -> b.getKeyword().length() - a.getKeyword().length());
+        for (CategoryRule r : rules) {
+            if (text.contains(r.getKeyword().toLowerCase(Locale.ROOT))) return r.getCategoryName();
+        }
+        for (Map.Entry<String, List<String>> e : INCOME.entrySet()) {
+            for (String k : e.getValue()) {
+                if (containsWord(text, k)) return e.getKey();
+            }
+        }
+        return null;
+    }
 
     /** True if text contains k and the character before it is not a letter/digit (so "emi" won't match "premium"). */
     private static boolean containsWord(String text, String k) {

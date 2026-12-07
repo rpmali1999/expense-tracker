@@ -76,4 +76,16 @@ public final class Dtos {
     public record RuleRequest(@NotBlank @Size(max = 100) String keyword, @NotBlank @Size(max = 50) String categoryName) {}
 
     public record RuleResponse(Long id, String keyword, String categoryName) {}
+
+    /** One pay cycle: from a salary credit up to the day before the next one. */
+    public record CycleSummary(List<String> cycleStarts, String start, String end, boolean open,
+                               BigDecimal salary, BigDecimal otherIncoming, BigDecimal spent, BigDecimal remaining,
+                               int days, int count, List<CategoryTotal> byCategory, List<DayTotal> daily) {}
+
+    /** Latest account balance known from an imported statement; balance is null if there is none. */
+    public record AccountBalance(BigDecimal balance, String asOf, String statementDate,
+                                 BigDecimal statementBalance, boolean estimated) {}
+
+    /** scope: "transactions" or "everything". confirm must be the word DELETE. */
+    public record EraseRequest(@NotBlank String scope, @NotBlank String confirm) {}
 }
