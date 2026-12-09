@@ -3,6 +3,7 @@ import {
   Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { api, money } from './api.js';
+import { downloadCsv, fixed, percent } from './exportCsv.js';
 
 const COLORS = ['#2f6fed', '#2e9e6b', '#d98a00', '#d64545', '#8a5cf6', '#14a3b8', '#e0559b', '#7a8599'];
 const compact = (v) => (v >= 1000 ? `${Math.round(v / 100) / 10}k` : String(v));
@@ -59,6 +60,22 @@ export default function PayCycle() {
   const categoryData = data.byCategory.map((c) => ({ name: c.categoryName, value: Number(c.total) }));
   const dailyData = data.daily.map((d) => ({ day: d.date.slice(8), total: Number(d.total) }));
 
+  const exportCsv = () => {
+    const rows = [
+      ['Salary month', `${data.start} to ${data.end}`],
+      ['Salary received', fixed(salary)],
+      ['Other incoming', fixed(otherIncoming)],
+      ['Spent', fixed(spent)],
+      ['Left', fixed(remaining)],
+    ];
+    if (account && account.balance != null) rows.push([`Account balance as of ${account.asOf}`, fixed(account.balance)]);
+    rows.push([], ['Category', 'Amount', '% of spending', '% of salary']);
+    data.byCategory.forEach((c) =>
+      rows.push([c.categoryName, fixed(c.total), percent(c.total, spent), percent(c.total, available)]));
+    rows.push(['Total spent', fixed(spent), '100.0', percent(spent, available)]);
+    downloadCsv(`budget-${data.start}.csv`, rows);
+  };
+
   return (
     <div className="stack">
       <div className="row between wrap">
@@ -71,6 +88,7 @@ export default function PayCycle() {
             ))}
           </select>
         </label>
+        <button onClick={exportCsv}>Export to Excel</button>
       </div>
       <div className="card">
         <p className="big in">{money(salary)}</p>

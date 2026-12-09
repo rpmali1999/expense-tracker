@@ -1,5 +1,27 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, money, today } from './api.js';
+
+const SORTS = [
+  { value: 'date-desc', label: 'Date (newest first)' },
+  { value: 'date-asc', label: 'Date (oldest first)' },
+  { value: 'amount-desc', label: 'Amount (high to low)' },
+  { value: 'amount-asc', label: 'Amount (low to high)' },
+  { value: 'category-asc', label: 'Category (A to Z)' },
+  { value: 'category-desc', label: 'Category (Z to A)' },
+];
+
+function sortEntries(list, sort) {
+  const [key, dir] = sort.split('-');
+  const sign = dir === 'asc' ? 1 : -1;
+  return [...list].sort((a, b) => {
+    let result;
+    if (key === 'amount') result = Number(a.amount) - Number(b.amount);
+    else if (key === 'category') result = a.categoryName.localeCompare(b.categoryName);
+    else result = a.date.localeCompare(b.date);
+    if (result === 0) result = a.date.localeCompare(b.date) || a.id - b.id; // steady order for ties
+    return result * sign;
+  });
+}
 
 const emptyForm = () => ({ amount: '', description: '', date: today(), categoryId: '', type: 'EXPENSE' });
 
@@ -10,6 +32,7 @@ export default function Expenses() {
   const [form, setForm] = useState(emptyForm());
   const [editingId, setEditingId] = useState(null);
   const [error, setError] = useState('');
+  const [sort, setSort] = useState('date-desc');
 
   const load = useCallback(() => {
     api('/expenses', { params: filters })
@@ -71,6 +94,18 @@ export default function Expenses() {
     }
   };
 
+  const sorted = useMemo(() => sortEntries(expenses, sort), [expenses, sort]);
+
+  // Clicking a column heading sorts by it; clicking again flips the direction.
+  const clickHeader = (key) => {
+    const [currentKey, currentDir] = sort.split('-');
+    setSort(`${key}-${currentKey === key && currentDir === 'desc' ? 'asc' : 'desc'}`);
+  };
+  const arrow = (key) => {
+    const [currentKey, currentDir] = sort.split('-');
+    return currentKey === key ? (currentDir === 'asc' ? ' ▲' : ' ▼') : '';
+  };
+
   const totalOut = expenses.filter((x) => x.type !== 'INCOME').reduce((sum, x) => sum + Number(x.amount), 0);
   const totalIn = expenses.filter((x) => x.type === 'INCOME').reduce((sum, x) => sum + Number(x.amount), 0);
 
@@ -130,6 +165,11 @@ export default function Expenses() {
                  onChange={(e) => setFilters({ ...filters, from: e.target.value })} /></label>
           <label className="inline">To <input type="date" value={filters.to}
                  onChange={(e) => setFilters({ ...filters, to: e.target.value })} /></label>
+          <label className="inline">Sort by&nbsp;
+            <select value={sort} onChange={(e) => setSort(e.target.value)}>
+              {SORTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
           <span className="grow" />
           <span className="in">In {money(totalIn)}</span>
           <strong>Out {money(totalOut)}</strong>
@@ -137,10 +177,16 @@ export default function Expenses() {
 
         <table>
           <thead>
-            <tr><th>Date</th><th>Category</th><th>Description</th><th className="num">Amount</th><th /></tr>
+            <tr>
+              <th className="sortable" onClick={() => clickHeader('date')}>Date{arrow('date')}</th>
+              <th className="sortable" onClick={() => clickHeader('category')}>Category{arrow('category')}</th>
+              <th>Description</th>
+              <th className="num sortable" onClick={() => clickHeader('amount')}>Amount{arrow('amount')}</th>
+              <th />
+            </tr>
           </thead>
           <tbody>
-            {expenses.map((x) => (
+            {sorted.map((x) => (
               <tr key={x.id}>
                 <td>{x.date}</td>
                 <td>{x.categoryName}</td>

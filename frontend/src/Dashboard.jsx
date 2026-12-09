@@ -13,6 +13,7 @@ import {
   YAxis,
 } from 'recharts';
 import { api, currentMonth, money } from './api.js';
+import { downloadCsv, fixed, percent } from './exportCsv.js';
 
 const COLORS = ['#2f6fed', '#2e9e6b', '#d98a00', '#d64545', '#8a5cf6', '#14a3b8', '#e0559b', '#7a8599'];
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -83,11 +84,28 @@ export default function Dashboard() {
     if (key) setMonth(key);
   };
 
+  const exportCsv = () => {
+    const rows = [
+      ['Month', month],
+      ['Incoming', fixed(incoming)],
+      ['Outgoing', fixed(outgoing)],
+      ['Net (incoming - outgoing)', fixed(net)],
+      [],
+      ['Category', 'Amount', '% of outgoing'],
+    ];
+    categoryData.forEach((c) => rows.push([c.name, fixed(c.value), percent(c.value, outgoing)]));
+    rows.push(['Total outgoing', fixed(outgoing), '100.0']);
+    downloadCsv(`budget-${month}.csv`, rows);
+  };
+
   return (
     <div className="stack">
-      <div className="row between">
+      <div className="row between wrap">
         <h2>Overview</h2>
-        <input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
+        <div className="row">
+          <button onClick={exportCsv}>Export to Excel</button>
+          <input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
+        </div>
       </div>
 
       {alerts.map((b) => (
